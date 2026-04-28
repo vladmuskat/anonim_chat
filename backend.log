@@ -1,0 +1,42 @@
+warning: method `get_messages_since` is never used
+  --> backend/src/db.rs:53:18
+   |
+10 | impl Database {
+   | ------------- method in this implementation
+...
+53 |     pub async fn get_messages_since(
+   |                  ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `User` is never constructed
+  --> backend/src/models.rs:20:12
+   |
+20 | pub struct User {
+   |            ^^^^
+
+warning: methods `client` and `subscribe_messages` are never used
+  --> backend/src/nats_client.rs:14:12
+   |
+ 8 | impl NatsClient {
+   | --------------- methods in this implementation
+...
+14 |     pub fn client(&self) -> &Client {
+   |            ^^^^^^
+...
+27 |     pub async fn subscribe_messages(&self) -> anyhow::Result<async_nats::Subscriber> {
+   |                  ^^^^^^^^^^^^^^^^^^
+
+warning: `backend` (bin "backend") generated 3 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.14s
+warning: the following packages contain code that will be rejected by a future version of Rust: sqlx-postgres v0.7.4
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running `target/debug/backend`
+[2m2026-04-28T14:47:07.014124Z[0m [32m INFO[0m [2mbackend[0m[2m:[0m Connecting to database: postgresql://postgres:postgres@localhost:5432/anonim_chat
+[2m2026-04-28T14:47:07.043324Z[0m [32m INFO[0m [2mbackend[0m[2m:[0m Running database migrations...
+[2m2026-04-28T14:47:07.046037Z[0m [32m INFO[0m [2msqlx::postgres::notice[0m[2m:[0m relation "_sqlx_migrations" already exists, skipping
+[2m2026-04-28T14:47:07.049806Z[0m [32m INFO[0m [2mbackend[0m[2m:[0m Connected to database
+[2m2026-04-28T14:47:07.049855Z[0m [32m INFO[0m [2mbackend[0m[2m:[0m Connecting to NATS: nats://localhost:4222
+[2m2026-04-28T14:47:07.052636Z[0m [32m INFO[0m [2mbackend[0m[2m:[0m Connected to NATS
+[2m2026-04-28T14:47:07.052685Z[0m [32m INFO[0m [2masync_nats::options[0m[2m:[0m event: connected
+[2m2026-04-28T14:47:07.052849Z[0m [32m INFO[0m [2mbackend[0m[2m:[0m Starting server on 0.0.0.0:8080

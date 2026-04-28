@@ -1,0 +1,64 @@
+version: '3.8'
+
+services:
+  # NATS message broker
+  nats:
+    image: nats:latest
+    container_name: anonim_chat_nats
+    ports:
+      - "4222:4222"  # Client connections
+      - "8222:8222"  # HTTP monitoring
+    command: "-js -m 8222"  # Enable JetStream and monitoring
+    networks:
+      - chat_network
+
+  # PostgreSQL database
+  postgres:
+    image: postgres:16-alpine
+    container_name: anonim_chat_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: anonim_chat
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/migrations:/docker-entrypoint-initdb.d
+    networks:
+      - chat_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Backend server
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: anonim_chat_backend
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/anonim_chat
+      NATS_URL: nats://nats:4222
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: 8080
+      RUST_LOG: info
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    networks:
+      - chat_network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+
+networks:
+  chat_network:
+    driver: bridge
