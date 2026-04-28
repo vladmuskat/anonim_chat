@@ -10,21 +10,16 @@ RUN apt-get update && apt-get install -y \
     libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy workspace files first (for better caching)
+# Copy workspace files
 COPY Cargo.toml Cargo.lock ./
-
-# Copy backend dependencies
-COPY backend/Cargo.toml ./backend/
-
-# Copy backend source
-COPY backend/src ./backend/src
-COPY backend/migrations ./backend/migrations
+COPY backend ./backend
+COPY frontend ./frontend
 
 # Set working directory to backend
 WORKDIR /app/backend
 
 # Build the application
-RUN cargo build --release
+RUN cargo build --release --bin backend
 
 # Final stage
 FROM debian:bookworm-slim
