@@ -10,6 +10,7 @@ in {
     
     domain = mkOption {
       type = types.str;
+      default = "_"; 
       example = "chat.example.com";
       description = "Domain for nginx";
     };
