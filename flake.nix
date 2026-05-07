@@ -16,7 +16,7 @@
         };
         
         rustToolchain = pkgs.rust-bin.stable.latest.default.override {
-          extensions = [ "rust-src" "rust-analyzer" ];
+          extensions = [ "rust-src" "rust-analyzer" "clippy"];
         };
       in
       {
@@ -48,6 +48,7 @@
             # Development tools
             sqlx-cli
             just
+            wasm-pack
           ];
 
           shellHook = ''
@@ -75,26 +76,64 @@
           RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
         };
 
-        packages.default = pkgs.rustPlatform.buildRustPackage {
-          pname = "anonim-chat-backend";
-          version = "0.1.0";
-          src = ./.;
-          
-          cargoLock = {
-            lockFile = ./Cargo.lock;
+        packages  = {
+          # Backend
+          default = pkgs.rustPlatform.buildRustPackage {
+            pname = "anonim-chat-backend";
+            version = "0.1.0";
+            src = ./.;
+            
+            cargoLock = {
+              lockFile = ./Cargo.lock;
+            };
+
+            cargoBuildFlags = [ "-p" "backend" ];
+
+            nativeBuildInputs = with pkgs; [
+              pkg-config
+            ];
+
+            buildInputs = with pkgs; [
+              openssl
+            ];
+
+            postInstall = ''
+              mkdir -p $out/share
+              cp -r backend/migrations $out/share/
+            '';
           };
+          
+          # Frontend
+          frontend = pkgs.stdenv.mkDerivation {
+            pname = "anonim-chat-frontend";
+            version = "0.1.0";
+            src = ./.;
+            
+            nativeBuildInputs = with pkgs; [
+              wasm-pack
+              rustToolchain
+              pkg-config
+            ];
 
-          nativeBuildInputs = with pkgs; [
-            pkg-config
-          ];
-
-          buildInputs = with pkgs; [
-            openssl
-          ];
-
-          # Build only backend
-          buildAndTestSubdir = "backend";
+              buildInputs = with pkgs; [
+              openssl
+            ];
+            
+            buildPhase = ''
+              cd frontend
+              wasm-pack build --target web --out-dir pkg
+            '';
+            
+            installPhase = ''
+              mkdir -p $out/share/www
+              cp index.html $out/share/www/
+              cp -r pkg $out/share/www/
+            '';
+          };
         };
       }
-    );
+    ) // {
+      # NixOS module for production deployment
+      nixosModules.default = import ./nixos-module.nix;
+    };
 }
