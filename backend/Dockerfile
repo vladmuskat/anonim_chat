@@ -18,7 +18,8 @@ COPY frontend ./frontend
 # Set working directory to backend
 WORKDIR /app/backend
 
-# Build the application
+# Build the application with sqlx offline mode
+ENV SQLX_OFFLINE=true
 RUN cargo build --release --bin backend
 
 # Final stage

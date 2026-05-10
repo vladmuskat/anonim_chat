@@ -2,7 +2,7 @@ use crate::{
     db::Database,
     models::NewMessage,
     nats_client::SharedNatsClient,
-    protocol::{ClientMessage, ServerMessage},
+    protocol::{ClientMessage, ServerMessage, UserPublicKey},
 };
 use axum::{
     extract::{
@@ -12,14 +12,16 @@ use axum::{
     response::Response,
 };
 use futures_util::{SinkExt, StreamExt};
+use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, RwLock};
 use tracing::{error, info, warn};
 
 pub struct AppState {
     pub db: Database,
     pub nats: SharedNatsClient,
     pub tx: broadcast::Sender<String>,
+    pub public_keys: Arc<RwLock<HashMap<String, String>>>,
 }
 
 pub type SharedState = Arc<AppState>;
@@ -54,9 +56,50 @@ async fn handle_socket(socket: WebSocket, state: SharedState) {
                     match serde_json::from_str::<ClientMessage>(&text) {
                         Ok(client_msg) => {
                             match client_msg {
-                                ClientMessage::Join { username: user } => {
+                                ClientMessage::Login {
+                                    username,
+                                    password_hash,
+                                } => {
+                                    info!("Login attempt: {}", username);
+                                    
+                                    let login_req = crate::user_auth::LoginRequest {
+                                        username: username.clone(),
+                                        password_hash,
+                                    };
+                                    
+                                    match crate::user_auth::login_user(&state.db.pool, login_req).await {
+                                        Ok(response) => {
+                                            info!("User logged in: {}", response.username);
+                                            let msg = ServerMessage::LoginSuccess {
+                                                user_id: response.user_id.to_string(),
+                                                username: response.username,
+                                                public_key: response.public_key,
+                                            };
+                                            if let Ok(json) = serde_json::to_string(&msg) {
+                                                let _ = state.tx.send(json);
+                                            }
+                                        }
+                                        Err(e) => {
+                                            error!("Login failed: {}", e);
+                                            let error_msg = ServerMessage::Error {
+                                                message: format!("Login failed: {}", e),
+                                            };
+                                            if let Ok(json) = serde_json::to_string(&error_msg) {
+                                                let _ = state.tx.send(json);
+                                            }
+                                        }
+                                    }
+                                }
+                                ClientMessage::Join { username: user, public_key } => {
                                     info!("User joined: {}", user);
                                     username = Some(user.clone());
+
+                                    // Store public key if provided
+                                    if let Some(pk) = public_key.clone() {
+                                        let mut keys = state.public_keys.write().await;
+                                        keys.insert(user.clone(), pk.clone());
+                                        info!("Stored public key for {}", user);
+                                    }
 
                                     // Send recent message history
                                     match state.db.get_recent_messages(50).await {
@@ -71,8 +114,30 @@ async fn handle_socket(socket: WebSocket, state: SharedState) {
                                         }
                                     }
 
-                                    // Broadcast user joined
-                                    let joined_msg = ServerMessage::UserJoined { username: user };
+                                    // Send all public keys to the new user
+                                    let keys = state.public_keys.read().await;
+                                    let public_keys: Vec<UserPublicKey> = keys
+                                        .iter()
+                                        .filter(|(username, _)| *username != &user)
+                                        .map(|(username, public_key)| UserPublicKey {
+                                            username: username.clone(),
+                                            public_key: public_key.clone(),
+                                        })
+                                        .collect();
+                                    
+                                    if !public_keys.is_empty() {
+                                        let keys_msg = ServerMessage::PublicKeys { keys: public_keys };
+                                        if let Ok(json) = serde_json::to_string(&keys_msg) {
+                                            let _ = state.tx.send(json);
+                                        }
+                                    }
+                                    drop(keys);
+
+                                    // Broadcast user joined with public key
+                                    let joined_msg = ServerMessage::UserJoined { 
+                                        username: user,
+                                        public_key,
+                                    };
                                     if let Ok(json) = serde_json::to_string(&joined_msg) {
                                         let _ = state.tx.send(json);
                                     }
@@ -130,8 +195,14 @@ async fn handle_socket(socket: WebSocket, state: SharedState) {
                 }
             }
 
-            // Broadcast user left
+            // Broadcast user left and remove public key
             if let Some(user) = username {
+                // Remove public key
+                let mut keys = state.public_keys.write().await;
+                keys.remove(&user);
+                info!("Removed public key for {}", user);
+                drop(keys);
+                
                 let left_msg = ServerMessage::UserLeft { username: user };
                 if let Ok(json) = serde_json::to_string(&left_msg) {
                     let _ = state.tx.send(json);

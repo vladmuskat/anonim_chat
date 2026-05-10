@@ -3,6 +3,7 @@ mod handlers;
 mod models;
 mod nats_client;
 mod protocol;
+mod user_auth;
 
 use axum::{
     routing::get,
@@ -10,8 +11,9 @@ use axum::{
 };
 use handlers::{websocket_handler, AppState};
 use sqlx::postgres::PgPoolOptions;
+use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, RwLock};
 use tower_http::cors::{Any, CorsLayer};
 use tracing::{info, Level};
 use tracing_subscriber::FmtSubscriber;
@@ -64,6 +66,7 @@ async fn main() -> anyhow::Result<()> {
         db: db::Database::new(pool),
         nats: Arc::new(nats_client),
         tx,
+        public_keys: Arc::new(RwLock::new(HashMap::new())),
     });
 
     // Configure CORS

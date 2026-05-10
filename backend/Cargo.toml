@@ -33,5 +33,15 @@ async-nats = "0.33"
 # Database
 sqlx = { version = "0.7", features = ["runtime-tokio", "postgres", "chrono", "uuid", "migrate"] }
 
+# Password hashing
+argon2 = "0.5"
+pbkdf2 = { version = "0.12", features = ["simple"] }
+sha2 = "0.10"
+hex = "0.4"
+
+# Encryption
+aes-gcm = "0.10"
+getrandom = "0.2"
+
 # Environment
 dotenvy = "0.15"

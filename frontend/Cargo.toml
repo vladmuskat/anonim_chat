@@ -41,3 +41,20 @@ js-sys = "0.3"
 console_error_panic_hook = "0.1"
 wasm-logger = "0.2"
 log = "0.4"
+
+# Encryption - Symmetric
+chacha20poly1305 = "0.10"
+hex = "0.4"
+getrandom = { version = "0.2", features = ["js"] }
+
+# Encryption - Asymmetric (X25519 ECDH)
+x25519-dalek = { version = "2.0", features = ["static_secrets"] }
+curve25519-dalek = { version = "4.1", default-features = false, features = ["zeroize"] }
+hkdf = "0.12"
+sha2 = "0.10"
+rand = "0.8"
+
+# Password-based encryption
+pbkdf2 = { version = "0.12", features = ["simple"] }
+aes-gcm = "0.10"
+argon2 = "0.5"

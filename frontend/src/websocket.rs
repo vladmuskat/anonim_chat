@@ -2,34 +2,34 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{MessageEvent, WebSocket};
 use crate::models::{ClientMessage, ServerMessage};
+use crate::password_crypto;
+use std::collections::HashMap;
 
 static mut WS: Option<WebSocket> = None;
+static mut CURRENT_USERNAME: Option<String> = None;
+static mut USER_PUBLIC_KEYS: Option<HashMap<String, String>> = None;
 
-pub fn connect(username: &str) -> Result<(), JsValue> {
+pub fn connect(username: &str, password: String) -> Result<(), JsValue> {
     let ws_url = "ws://localhost:8080/ws";
     log::info!("Connecting to WebSocket: {}", ws_url);
+    
+    unsafe {
+        CURRENT_USERNAME = Some(username.to_string());
+        USER_PUBLIC_KEYS = Some(HashMap::new());
+    }
     
     let ws = WebSocket::new(ws_url)?;
     
     let username_clone = username.to_string();
+    let password_clone = password.clone();
     
     // onopen handler
     let onopen_callback = Closure::wrap(Box::new(move |_| {
         log::info!("WebSocket connected");
         update_status("Connected", true);
         
-        // Send join message
-        let join_msg = ClientMessage::Join {
-            username: username_clone.clone(),
-        };
-        
-        if let Ok(json) = serde_json::to_string(&join_msg) {
-            if let Some(ws) = unsafe { WS.as_ref() } {
-                if let Err(e) = ws.send_with_str(&json) {
-                    log::error!("Failed to send join message: {:?}", e);
-                }
-            }
-        }
+        // Send login request
+        attempt_login(&username_clone, &password_clone);
     }) as Box<dyn FnMut(JsValue)>);
     
     ws.set_onopen(Some(onopen_callback.as_ref().unchecked_ref()));
@@ -81,27 +81,82 @@ pub fn connect(username: &str) -> Result<(), JsValue> {
 
 fn handle_server_message(msg: ServerMessage) {
     match msg {
+        ServerMessage::LoginSuccess {
+            user_id,
+            username,
+            public_key,
+        } => {
+            log::info!("Login successful: {} ({})", username, user_id);
+            add_system_message(&format!("✅ Logged in as {}", username));
+            
+            // Send Join message
+            let join_msg = ClientMessage::Join {
+                username: username.clone(),
+                public_key: Some(public_key),
+            };
+            
+            if let Ok(json) = serde_json::to_string(&join_msg) {
+                if let Some(ws) = unsafe { WS.as_ref() } {
+                    if let Err(e) = ws.send_with_str(&json) {
+                        log::error!("Failed to send join message: {:?}", e);
+                    }
+                }
+            }
+        }
         ServerMessage::History { messages } => {
             log::info!("Received history: {} messages", messages.len());
             for message in messages {
-                add_message_to_ui(&message.username, &message.content, &message.timestamp.format("%H:%M").to_string(), false);
+                let is_own = unsafe {
+                    CURRENT_USERNAME.as_ref().map(|u| u == &message.username).unwrap_or(false)
+                };
+                add_message_to_ui(&message.username, &message.content, &message.timestamp.format("%H:%M").to_string(), is_own);
             }
         }
         ServerMessage::Message(message) => {
             log::info!("New message from {}: {}", message.username, message.content);
-            add_message_to_ui(&message.username, &message.content, &message.timestamp.format("%H:%M").to_string(), false);
+            let is_own = unsafe {
+                CURRENT_USERNAME.as_ref().map(|u| u == &message.username).unwrap_or(false)
+            };
+            add_message_to_ui(&message.username, &message.content, &message.timestamp.format("%H:%M").to_string(), is_own);
         }
-        ServerMessage::UserJoined { username } => {
+        ServerMessage::UserJoined { username, public_key } => {
             log::info!("User joined: {}", username);
-            add_system_message(&format!("{} joined the chat", username));
+            
+            if let Some(pk) = public_key {
+                unsafe {
+                    if let Some(keys) = USER_PUBLIC_KEYS.as_mut() {
+                        keys.insert(username.clone(), pk);
+                    }
+                }
+            }
+            
+            add_system_message(&format!("👤 {} joined the chat", username));
         }
         ServerMessage::UserLeft { username } => {
             log::info!("User left: {}", username);
-            add_system_message(&format!("{} left the chat", username));
+            
+            unsafe {
+                if let Some(keys) = USER_PUBLIC_KEYS.as_mut() {
+                    keys.remove(&username);
+                }
+            }
+            
+            add_system_message(&format!("👤 {} left the chat", username));
+        }
+        ServerMessage::PublicKeys { keys } => {
+            log::info!("Received {} public keys", keys.len());
+            
+            unsafe {
+                for user_key in keys {
+                    if let Some(user_keys) = USER_PUBLIC_KEYS.as_mut() {
+                        user_keys.insert(user_key.username, user_key.public_key);
+                    }
+                }
+            }
         }
         ServerMessage::Error { message } => {
             log::error!("Server error: {}", message);
-            add_system_message(&format!("Error: {}", message));
+            add_system_message(&format!("❌ Error: {}", message));
         }
     }
 }
@@ -145,8 +200,6 @@ fn add_message_to_ui(username: &str, content: &str, timestamp: &str, is_own: boo
         message_div.append_child(&timestamp_span).unwrap();
         
         container.append_child(&message_div).unwrap();
-        
-        // Scroll to bottom
         container.set_scroll_top(container.scroll_height());
     }
 }
@@ -206,14 +259,42 @@ fn setup_message_input() -> Result<(), JsValue> {
     Ok(())
 }
 
-pub fn send_message(content: String) -> Result<(), JsValue> {
-    let msg = ClientMessage::Message { content };
+fn attempt_login(username: &str, password: &str) {
+    // Generate salt
+    let salt = match password_crypto::generate_salt() {
+        Ok(s) => s,
+        Err(e) => {
+            log::error!("Failed to generate salt: {:?}", e);
+            add_system_message("❌ Failed to generate salt");
+            return;
+        }
+    };
     
-    if let Ok(json) = serde_json::to_string(&msg) {
+    // Hash password for server verification
+    let password_hash = match password_crypto::hash_password_for_server(password, &salt) {
+        Ok(h) => h,
+        Err(e) => {
+            log::error!("Failed to hash password: {:?}", e);
+            add_system_message("❌ Failed to hash password");
+            return;
+        }
+    };
+    
+    log::info!("Attempting login for {}", username);
+    
+    // Send login request
+    let login_msg = ClientMessage::Login {
+        username: username.to_string(),
+        password_hash,
+    };
+    
+    if let Ok(json) = serde_json::to_string(&login_msg) {
         if let Some(ws) = unsafe { WS.as_ref() } {
-            ws.send_with_str(&json)?;
+            if let Err(e) = ws.send_with_str(&json) {
+                log::error!("Failed to send login message: {:?}", e);
+            } else {
+                log::info!("Sent login request");
+            }
         }
     }
-    
-    Ok(())
 }
